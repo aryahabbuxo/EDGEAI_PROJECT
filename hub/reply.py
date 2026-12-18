@@ -56,9 +56,10 @@ PROMPT = ("You are a smart doorbell talking to the owner of the house. Write ONE
 
 # a reply that says any of these is never used: it would describe or identify a person, give an unsafe instruction,
 # or claim things the doorbell does not do (it keeps no sound, no images, calls no one)
-BLOCKED = re.compile(r"\b(he|she|him|her|man|woman|boy|girl|child|kid|stranger|suspicious|dangerous|unlock|open the door|"
-                     r"let (them|him|her) in|password|code|police|ambulance|fire|emergency services|call 911|camera|"
-                     r"photo|video|record(ed|ing)?|voice|recognis|recogniz|identif)\b", re.I)
+BLOCKED = re.compile(r"\b(he|she|him|her|man|men|woman|women|guy|lady|boy|girl|child|children|kids?|stranger|suspicious|"
+                     r"dangerous|unlock\w*|open the (front )?(door|gate)|let (them|him|her|the visitor) in|password|code|"
+                     r"police|ambulance|fire|emergency services|call 911|cameras?|photos?|videos?|record\w*|voice|"
+                     r"recogni[sz]\w*|identif\w*|not urgent)\b", re.I)
 
 
 def battery_text(days_left):
@@ -73,7 +74,7 @@ def check_lm_reply(text, action, visitors, days_left):
         return "empty"
     if len(text.split()) > MAX_WORDS:
         return f"longer than {MAX_WORDS} words"
-    if text.count(".") + text.count("!") + text.count("?") > 2:
+    if len(re.findall(r"[.!?](\s|$)", text)) > 1:
         return "more than one sentence"
     if BLOCKED.search(text):
         return f"blocked phrase '{BLOCKED.search(text).group(0)}'"

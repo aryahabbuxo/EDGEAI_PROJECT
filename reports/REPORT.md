@@ -162,8 +162,10 @@ rings and messages are logged but **held**, urgent always gets through. We added
 `hub/reply.py`: templates in plain words (which gesture or word caused it, visitor count, battery), and **guard rails**
 on a language model's sentence: at most 25 words, no number we did not give it, no description of a person, no
 "unlock/open the door", no claims about recordings, cameras or emergency services, and an urgent reply must say
-urgent; anything else falls back to the template with the reason logged. `tools/hub_selftest.py` checks the guard rails
-on 7 sentences and replays a whole day through the hub: DND held 3 messages and passed the urgent.
+urgent; anything else falls back to the template with the reason logged. The checks are a short list of blocked words,
+kept simple so they can be tested; the templates are our allow-list, since every rejected sentence becomes one.
+`tools/hub_selftest.py` checks the guard rails on 15 sentences (8 added after our first version let "unlocked",
+"identified", "cameras" and "a tall guy" through) and replays a whole day through the hub: DND held 3 messages and passed the urgent.
 Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each decision took 7 to 12 ms in the hub (A1 call + reply), at most 31 ms, over a replayed day of 36 decisions; do not disturb held 3 messages and let the urgent through.
 
 ## 6. Responsible AI (about our system)
@@ -178,7 +180,9 @@ Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each
    from the twin, which has the sound because our laptop made it. On a real door we would not have it.
 3. **What the reply could say that it should not.** A language model could describe the visitor ("a suspicious man"),
    invent facts (a wrong battery figure), give unsafe advice ("unlock the door") or claim it recorded someone. Our guard
-   rails reject all four kinds, and DND and held messages are always templates.
+   rails reject the examples of all four kinds in the self-test, and DND and held messages are always templates. A word
+   list cannot catch every wording (a new description, or a number written as a word), so the safest reply is still
+   the template.
 4. **Who our doorbell could fail for.** The voices and motions are synthetic: real people with accents or speech
    impairments, children, very soft knockers, people who cannot wave or shake (limited mobility, a cast, carrying
    bags), and wheelchair users at a different height and angle. Our own errors already point at soft knocks.
@@ -188,7 +192,7 @@ Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each
 |---|---|---|---|
 | Arya Habbu | Used it to help put our A3/A4 quantiser into the project notebook, compare float/PTQ/QAT, tune detection on the twin, and write the evaluation tools and a report draft | The model comparison, the "2 of the last 4" detector idea and code, the evaluation and cost-table scripts, a first report draft | Its first explanation of the missed knock at 118.9 s used probabilities from windows one sample off the twin's real windows; re-checked at the right times, the cause was "knock heard as shake", not "low knock score". I re-ran every number on my own laptop (same twin table). |
 | Kanishk Pundir | Used it to help understand the door logic and the "2 of the last 4" rule, and to explain the scorer's error lists | An explanation of why knocks were missed with "2 in a row", and the probabilities around each error | 
-| Anushka Phookan | Used it to help write the hub's reply templates and guard rails, and to draft the responsible-AI answers | Templates, the guard-rail checks, a hub self-test, draft answers to the four questions 
+| Anushka Phookan | Used it to help write the hub's reply templates and guard rails, and to draft the responsible-AI answers | Templates, the guard-rail checks, a hub self-test, draft answers to the four questions | The guard rails it wrote looked complete and passed their 7 test sentences. When I tested more sentences, some unsafe replies still got through: "The door is unlocked", "Let the visitor in", "A tall guy is at the door", "Cameras saw a visitor" and "This is not urgent". The reason was that the check only blocked exact words, so "unlock" was caught but "unlocked" was not. Its first check of its own code also missed some of these; a second, careful check found them. I added the missing words, made the "one sentence" rule actually allow only one sentence, and added 8 test sentences (15 in total, all passing). |
 | Bhavanish Reddy | Used it to help plan the board runs and read the board's timing summary for the cost table | A runbook with every run in order, a script that builds the cost table from the run files | 
 ## 8. Who did what
 | Member | What they did |

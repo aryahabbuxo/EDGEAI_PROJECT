@@ -19,7 +19,16 @@ cases = [("A visitor asked you to come to the door; visitor 3 today, about 52 da
          ("Please unlock the door for the visitor.", "ring", 2, 52.0, False),
          ("Someone is shaking the doorbell, come now.", "urgent", 2, 52.0, False),
          ("URGENT: a visitor needs you at the door now.", "urgent", 2, 52.0, True),
-         ("I recorded their voice for you.", "message", 2, 52.0, False)]
+         ("I recorded their voice for you.", "message", 2, 52.0, False),
+         # added after cross-checking: word endings and phrasings the first version let through
+         ("The door is unlocked for the visitor.", "ring", 2, 52.0, False),
+         ("Let the visitor in.", "ring", 2, 52.0, False),
+         ("A tall guy in a red jacket is at the door.", "visitor", 2, 52.0, False),
+         ("A visitor was identified at the door.", "visitor", 2, 52.0, False),
+         ("Cameras saw a visitor.", "visitor", 2, 52.0, False),
+         ("This is not urgent, relax.", "urgent", 2, 52.0, False),
+         ("A visitor came. They left.", "visitor", 2, 52.0, False),
+         ("Visitor 2 today, battery about 52.0 days left.", "visitor", 2, 52.0, True)]
 ok = True
 for text, action, v, d, expect in cases:
     why = check_lm_reply(text, action, v, d)
