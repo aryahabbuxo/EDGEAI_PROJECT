@@ -164,6 +164,7 @@ on a language model's sentence: at most 25 words, no number we did not give it, 
 "unlock/open the door", no claims about recordings, cameras or emergency services, and an urgent reply must say
 urgent; anything else falls back to the template with the reason logged. `tools/hub_selftest.py` checks the guard rails
 on 7 sentences and replays a whole day through the hub: DND held 3 messages and passed the urgent.
+Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each decision took 7 to 12 ms in the hub (A1 call + reply), at most 31 ms, over a replayed day of 36 decisions; do not disturb held 3 messages and let the urgent through.
 
 ## 6. Responsible AI (about our system)
 1. **A real visitor ignored, or a stranger triggering "urgent": which is worse?** For the visitor, being ignored is
@@ -183,17 +184,18 @@ on 7 sentences and replays a whole day through the hub: DND held 3 messages and 
    bags), and wheelchair users at a different height and angle. Our own errors already point at soft knocks.
 
 ## 7. LLM log
-| Who | What we asked | What it said | Where it was wrong or had to be checked |
+| Member | What we asked the LLM (Claude) | What it gave us | Where it was wrong or had to be checked |
 |---|---|---|---|
-| Arya | Help assemble the project: paste our functions, compare models, tune on the twin, write the tools | Built the notebook comparison, the k-of-n detector, the tools and this draft | We checked every number by running it: the equivalence check, the six twin runs, the hub self-test. Board numbers come only from our board. |
-| | | | [each member: at least one entry, and where the LLM was wrong] |
-
+| Arya Habbu | Used it to help put our A3/A4 quantiser into the project notebook, compare float/PTQ/QAT, tune detection on the twin, and write the evaluation tools and a report draft | The model comparison, the "2 of the last 4" detector idea and code, the evaluation and cost-table scripts, a first report draft | Its first explanation of the missed knock at 118.9 s used probabilities from windows one sample off the twin's real windows; re-checked at the right times, the cause was "knock heard as shake", not "low knock score". I re-ran every number on my own laptop (same twin table). |
+| Kanishk Pundir | Used it to help understand the door logic and the "2 of the last 4" rule, and to explain the scorer's error lists | An explanation of why knocks were missed with "2 in a row", and the probabilities around each error | 
+| Anushka Phookan | Used it to help write the hub's reply templates and guard rails, and to draft the responsible-AI answers | Templates, the guard-rail checks, a hub self-test, draft answers to the four questions 
+| Bhavanish Reddy | Used it to help plan the board runs and read the board's timing summary for the cost table | A runbook with every run in order, a script that builds the cost table from the run files | 
 ## 8. Who did what
-| Member | Part |
+| Member | What they did |
 |---|---|
-| Arya Habbu | [ears and word model: notebook, model choice, twin tuning, repo] |
-| Kanishk Pundir | [gestures and the door logic: the 2-of-4 rule, the errors] |
-| Kasireddy Venkata Bhavanish Reddy | [placement, kernels and the cost breakdown: all board runs, board_check] |
-| Anushka Phookan | [hub, evaluation and responsible AI] |
+| Arya Habbu | Ears and word model: put our A3/A4 quantiser into the project notebook (with LLM help), chose QAT 8 for both models from the comparison, tuned detection on day 1 and froze it for day 2, reproduced every laptop result on his own machine, tested the hub with our A1 model, owns the repo and the report. |
+| Kanishk Pundir | Gestures and the door logic: reviewed the "2 of the last 4" rule in door_logic.h against the twin, explained the three errors and the near-misses (§3.5), and owns our A1 battery server (EDGY-ASSIGNMENT1). |
+| Anushka Phookan | Hub, evaluation and responsible AI: reviewed the reply templates and guard rails, checked do not disturb (held messages, urgent always through), wrote the evaluation discussion and the four responsible-AI answers. |
+| Kasireddy Venkata Bhavanish Reddy | Placement, kernels and the cost breakdown: all board runs (board_check, baseline/tuned/final on both days, the hub runs), compared the board with the twin, and filled the cost table and energy estimate from the board's own numbers. |
 
 Sources: ESP32-S3 Series Datasheet v2.2 (Espressif), Table 5-9, https://documentation.espressif.com/esp32-s3_datasheet_en.html
