@@ -1,0 +1,22 @@
+﻿run_05_A_baseline.json (word simd, gesture simd): detections board 46 twin 46, same 46; actions board 34 twin 34, same 34
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_B_tuned.json (word simd, gesture simd): detections board 42 twin 42, same 42; actions board 34 twin 34, same 34
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_C_final.json (word simd, gesture simd): detections board 43 twin 43, same 43; actions board 36 twin 36, same 36
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_C_final_hub.json (word simd, gesture simd): detections board 43 twin 43, same 43; actions board 36 twin 36, same 36
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_C_final_kernel_c.json (word c, gesture c): detections board 43 twin 43, same 43; actions board 36 twin 36, same 36
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_day2_A_baseline.json (word simd, gesture simd): detections board 42 twin 42, same 42; actions board 32 twin 32, same 32
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_day2_B_tuned.json (word simd, gesture simd): detections board 41 twin 41, same 41; actions board 32 twin 32, same 32
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_day2_C_final.json (word simd, gesture simd): detections board 42 twin 42, same 42; actions board 34 twin 34, same 34
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_day2_C_final_hub.json (word simd, gesture simd): detections board 42 twin 42, same 42; actions board 34 twin 34, same 34
+   models on the board: word qat8 (43416 B), gesture qat8 (41048 B)
+run_05_demo_models.json (word simd, gesture simd): detections board 7 twin 7, same 3; actions board 6 twin 6, same 2
+   only on the board: 19.20s gesture:wave, 31.80s gesture:wave, 34.40s gesture:wave, 58.40s gesture:knock, 19.20s visitor, 31.80s visitor, 34.40s visitor, 58.40s visitor
+   only in the twin: 19.40s gesture:wave, 22.99s word:go, 32.20s gesture:wave, 58.60s gesture:knock, 19.40s visitor, 22.99s ring, 32.20s visitor, 58.60s visitor
+   models on the board: word demo (43416 B), gesture demo (41048 B)

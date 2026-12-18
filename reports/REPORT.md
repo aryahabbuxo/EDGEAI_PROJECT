@@ -1,9 +1,9 @@
 # Course Project: The Complete Smart Doorbell
 **Team 5 "Edgy":** Kanishk Pundir, Anushka Phookan, Kasireddy Venkata Bhavanish Reddy, Arya Habbu
 
-> Draft. Every number below comes from our own runs. Numbers marked **[board]** are filled in from the board runs in
-> `RUNBOOK.md`; everything else is already measured on the laptop (the twin) and is reproducible with
-> `python tools/team5_evaluate.py` and the notebook `project_models.ipynb`.
+> Every number below comes from our own runs: the board runs (`run_05_*.json`, `board_check.json`, all valid on the
+> first try, 0 lost frames) and the laptop twin (`python tools/team5_evaluate.py`, notebook `project_models.ipynb`).
+> The board made exactly the same detections and actions as the twin in every run (§3.2).
 
 ## 1. Our doorbell in one picture
 
@@ -12,7 +12,7 @@
  sound 16 kHz + motion 50 Hz -->  MFCC (A2) -> word model qat8 (A3)  \                    visitors today
  real time over USB, 10.2 MB/day  motion window -> gesture model qat8  > detector -> door ->  A1 battery model (days left)
                                   both int8, SRAM, ESP-NN SIMD (A4)   /  (2 of last 4)       template reply (+ guard rails)
-                                                                       ~3 KB/day out, never sound
+                                                                       1,881 B/day out, never sound
 ```
 
 **One visitor, from sound to reply.** A visitor knocks. The gesture model runs every 200 ms on the last 2 s of motion;
@@ -46,7 +46,20 @@ Both models' weights in **internal SRAM**, int8 layers on **ESP-NN SIMD** (set i
 change it). Together they need about 84 KB (word 43,416 B, gesture 41,048 B) against a largest free SRAM block of about
 270 KB in Assignment 4. Assignment 4 showed why: our 41 KB model does not fit the 32 KB data cache, so flash and PSRAM
 stay slower even warm, and SIMD is 5.12× faster than our loop only when the weights are in SRAM.
-**[board]** the `board_check.json` table for both models (Bhavanish).
+
+Measured on our board with both models loaded (`board_check.json`, warm average, µs per run; cold was within 1.5 % of
+warm everywhere). Free SRAM with the whole system running: 222,408 B (largest block 163,828 B); no placement failed.
+
+| model | place | c (our loop) | ansi (ESP-NN) | simd (ESP-NN) | simd vs c |
+|---|---|---|---|---|---|
+| word | **sram** | 3,826 | 2,381 | **689** | **5.56×** |
+| word | psram | 4,294 | 2,853 | 1,356 | 3.17× |
+| word | flash | 4,484 | 3,044 | 2,228 | 2.01× |
+| gesture | **sram** | 3,592 | 2,227 | **621** | **5.79×** |
+| gesture | psram | 4,032 | 2,672 | 1,252 | 3.22× |
+| gesture | flash | 4,221 | 2,851 | 2,086 | 2.02× |
+
+SRAM + SIMD is the fastest cell for both models, as in Assignment 4, so it is what the sketch uses.
 
 ### 2.3 Detection on a continuous stream: tuned on day 1, frozen for day 2
 The kit's detector fires when `need` runs **in a row** agree. Looking at the scorer's lists on day 1, most lost actions
@@ -72,7 +85,7 @@ thing at the right time?". They differ because on the stream one model error can
 or the door is asleep) or double (a missed wake-up also loses the command), and because detection settings trade recall
 for precision.
 
-### 3.2 Both days, baseline against final (twin; board numbers **[board]**)
+### 3.2 Both days, baseline against final (board runs; the twin gives the same numbers)
 
 | day | configuration | action recall | action precision | F1 | false wake-ups / h | avg delay (s) |
 |---|---|---|---|---|---|---|
@@ -85,13 +98,15 @@ for precision.
 
 Day 2 was never used for tuning. With 36 to 40 actions a day, one action is 2.5 to 2.8 points, so the gain from A to C
 (+3 actions on day 1, +3 on day 2) is small in absolute terms but in the same direction on both days, and it never
-cost precision. **[board]** the same six rows from the board runs, and how many detections the board and the twin
-disagreed on (`tools/compare_board_twin.py`).
+cost precision. These are the board's own runs (`run_05_A_baseline.json` … `run_05_day2_C_final.json`), all valid on
+the first try with 0 lost frames. `tools/compare_board_twin.py` found **no disagreement** between the board and the twin:
+the same detections and actions at the same times in all six runs, in both hub runs, and in the final run with our own
+loop (kernel `c`), even though the board runs ESP-NN SIMD, whose rounding differs slightly from ours (Assignment 4).
 
 ### 3.3 The deliberate improvement: "2 of the last 4" (B → C, everything else equal)
 Only `gest_span` changes between B and C. Day 1: recall 0.825 → 0.875 at the same precision; day 2: 0.889 → 0.944 at
 precision 1.000. The two extra actions per day are knocks that now wake the door, and the commands that follow them.
-**[board]** B and C on the board, both days.
+Measured on the board, both days (B and C rows above).
 
 ### 3.4 Our operating point
 For a doorbell, a false alarm is cheap but annoying and a false **urgent** is the worst false alarm, while a missed
@@ -99,7 +114,15 @@ visitor is a person left standing at the door. We raised the gesture threshold (
 12 → 0 per hour on day 1) and recovered the recall it cost with the voting rule, rather than lowering the threshold.
 On days 1 and 2 the final system made no false urgent and no false wake-up.
 
-### 3.5 Three errors explained (day 1, final system)
+### 3.5 The kit's demo models at our door (domain shift)
+The kit's demo models were trained at another door. We played the first 60 s of our day 1 with them on the board
+(`run_05_demo_models.json`): they got **5 of the 8 actions** and woke the door once for nothing (a wave at 34.4 s that
+was not there). Our final models on the same minute got 6 of 8 with no false wake-up (both missed the first knock and
+the ring that depended on it), and our models with the kit's settings got 8 of 8. On one minute these differences are
+1 to 3 actions, so we read them carefully; the false wake-up is the clearest sign that the demo models were not made for
+our door's sound and motion.
+
+### 3.6 Three errors explained (day 1, final system)
 1. **"go" heard as "on" (111.75 s): a ring became a message.** The word model's answers around the word were
    *unknown 0.46, unknown 0.58 (go 0.41), unknown 0.99, on 0.95, on 1.00, off 0.97*: the end of "go" looked like "on"
    for two runs in a row. This is worse than a miss, because the owner gets the wrong request. A per-word rule
@@ -116,45 +139,59 @@ On days 1 and 2 the final system made no false urgent and no false wake-up.
 Near-miss on day 2 (52.27 s, a knock): its windows read *knock 0.883, idle, shake, wave, knock 0.996*. The first one
 just missed 0.90 and the second was 4 runs later, one run outside our window of 4.
 
-## 4. The cost breakdown **[board]**
-Paste `results/cost_breakdown.md` from `python tools/team5_cost_report.py --run run_05_C_final.json --check
-board_check.json --hub-run run_05_C_final_hub.json`. It fills the table below from the board's own summary.
+## 4. The cost breakdown
+From the board's own summary of the final run (`run_05_C_final.json`, 300 s streamed, SRAM + SIMD), built with
+`python tools/team5_cost_report.py --run run_05_C_final.json --check board_check.json --hub-run run_05_C_final_hub.json`
+(`results/cost_breakdown.md`).
 
 | Stage | Where | Memory (bytes, where) | Time per run | Runs per second | Share of processor |
 |---|---|---|---|---|---|
-| MFCC features (A2) | board | 54,372 B (tables + frame, heap) | [board] | 50 | [board] |
-| Word model (A3) | board | 43,416 B weights+biases (SRAM), 120 B scales, 2,548 B window | [board] | 5 (50 / 10) | [board] |
-| Gesture model (A4) | board | 41,048 B weights+biases (SRAM), 64 B scales, 2,400 B window | [board] | 5 (50 / 10) | [board] |
-| Detection + door rules | board | about 100 B | [board] | 10 | [board] |
-| Sending results | board | 27 B per detection, 20 B per action | [board] | [board] | [board] |
-| Framing, CRC, buffers | board | 3,085 B receive buffer + CRC table; 10,240 B activation buffers | [board] | 100 frames/s | [board] |
-| Total busy | board | | | | [board] |
-| Link: board to hub | USB | [board] bytes per day | | | |
-| Battery model (A1) | laptop | | [board run with hub] per decision | | |
-| Reply | laptop | | [board run with hub] per decision | | |
+| MFCC features (A2) | board | 54,372 B (tables + frame, heap) | 1,776 µs (max 1,967) | 50 | 8.88 % |
+| Word model (A3) | board | 43,416 B weights+biases (SRAM), 120 B scales, 2,548 B window | 694 µs (max 777) | 5 (50 / 10) | 0.35 % |
+| Gesture model (A4) | board | 41,048 B weights+biases (SRAM), 64 B scales, 2,400 B window | 642 µs (max 655) | 5 (50 / 10) | 0.32 % |
+| Detection + door rules | board | about 100 B | 1.7 µs (max 9) | 10 | 0.002 % |
+| Sending results | board | 27 B per detection, 20 B per action | 32 µs | 0.26 | 0.001 % |
+| Framing, CRC, buffers | board | 16,384 B serial receive buffer\*, 3,085 B frame buffer + CRC table; 10,240 B activation buffers | 15.9 µs per frame | 100 frames/s | 15.87 % |
+| **Total busy** | board | | | | **25.4 %** (76.2 s of 300 s) |
+| Link: board to hub | USB | 1,881 B out per day (10,170,013 B in) | | | |
+| Battery model (A1) | laptop | | 3.8 ms per decision | per decision | |
+| Reply | laptop | | 0.4 ms per decision (template) | per decision | |
 
-**Bytes.** Into the board: 15,000 ticks × (653 B sound frame + 25 B motion frame) = about 10.2 MB per day. Out of
-it: about 27 B per detection and 20 B per action, a few KB per day **[board]**. Sending the raw sound would move
-9,600,000 B (+180,000 B of motion) out of the house.
+\* `Serial.setRxBufferSize(16384)` before `Serial.begin`: the only change to the sketch during the board session, the
+same fix as in Assignment 3 (a bigger USB receive buffer so no incoming frame is dropped). The cost script does not see
+it, so it is added here by hand. All 9 board runs had 0 bad CRC, 0 bad length and 0 missing frames.
+
+The AI itself (MFCC + both models) is **9.5 %** of the processor; the models alone are 0.7 %. The biggest busy stage is
+receiving the stream (framing and CRC, 15.9 %), which exists only because the laptop plays the microphone over USB.
+
+**Bytes.** Into the board: 10,170,013 B for the day (15,000 ticks of sound and motion frames). Out of it: **1,881 B**
+(27 B per detection, 20 B per action). Sending the raw sound instead would move 9,600,000 B (+180,000 B of motion) out
+of the house: **5,104 times more**, including every passer-by's conversation.
 
 **Energy (an estimate from datasheet values, not a measurement).** ESP32-S3 Series Datasheet v2.2, Table 5-9
 (Modem-sleep, 240 MHz, peripheral clocks enabled, 3.3 V, 25 °C): both cores idle 47.6 mA → P_idle = 0.157 W; one core
-running 128-bit data access 87.9 mA → P_active = 0.290 W. Energy of the day = 0.157 W × 300 s + Σ busy time × 0.133 W
-**[board: busy times]**. Honest caveat: our sketch never idles the core while streaming (it polls the USB port), so
-real power is closer to P_active the whole time; the formula counts what the AI adds on top of a waiting chip.
+running 128-bit data access 87.9 mA → P_active = 0.290 W, so each busy second adds 0.133 W on top of idle.
+Day (300 s) = 0.157 W × 300 s + 76.2 s busy × 0.133 W = 47.1 J + 10.1 J = **57.3 J**, of which the AI (MFCC + both
+models) is **3.8 J** (6.6 %) and receiving the stream 6.3 J. Honest caveat: our sketch never idles the core while
+streaming (it polls the USB port), so real power is closer to P_active the whole time; the formula counts what each
+stage adds on top of a waiting chip, and we do not claim a sleep mode the board never enters.
 
-**Battery, measured with our A1 model** (`EDGY-ASSIGNMENT1`, Team 5, val MAE 4.9 days, served at :8001, about 2 ms per
-decision in the hub self-test). With day 1's battery state (3.787 V, 33.4 °C, -46 dBm, 5 months) it predicts 207.8 days at
-0 rings per day, falling to 105.4 days after 18 visitors: our model reads every visitor of a compressed day as a
-ring per day, so a busy door halves the estimate. **[board run with hub]** the same from the board's decisions.
+**Battery, with our A1 model** (`EDGY-ASSIGNMENT1`, Team 5, val MAE 4.9 days, served at :8001). In the hub runs the
+estimate fell from **197.4 days** at the first visitor to **105.4 days** at the end of day 1 (18 visitors), and from
+231.7 to 112.3 days on day 2 (a different battery state). Our model reads the visitors of a compressed 5-minute day as
+rings per day, so a busy door halves the estimate.
 
-Our A1 model predicts days left from the battery's voltage, temperature, Wi-Fi signal, age and rings per
-day. It sees the **number of visitors** (rings_per_day), but **not compute**: a model that ran 10 times more often
-would cost the same according to A1. Our AI's busy share **[board]** × 0.133 W is what a real battery would feel.
+It sees the **number of visitors** (rings_per_day), but **not compute**. Averaged over the day, our AI adds
+9.5 % × 0.133 W = 0.013 W, about **8 % on top of the 0.157 W idle power**: a real battery would feel that, and A1 would
+not. If the models ran 10 times more often (hop 1 instead of 10), their share would go from 0.7 % to about 7 % and the
+battery would drain faster, but A1 would give exactly the same answer. To see it, A1 would need the chip's busy time as
+an input, and training data that includes it.
 
-**Latency.** From the true moment to the board's decision: 0.62 s on day 1 and 0.70 s on day 2 (twin; **[board]**):
-the detector needs 2 agreeing runs 200 ms apart, after the word or gesture has mostly entered its window. From the
-decision to the hub's reply: **[board run with hub]** ms (template reply, A1 server on the same laptop).
+**Latency.** From the true moment to the board's decision (scorer's average): **0.62 s on day 1, 0.70 s on day 2**,
+the same as the twin. Almost all of it is waiting: the detector needs 2 agreeing runs 200 ms apart after the word or
+gesture has mostly entered its window; the models themselves take 0.6 to 0.7 ms. From the decision to the hub's reply:
+**9.4 ms on average on day 1 (3.8 to 14.2 ms) and 12.5 ms on day 2** (one outlier of 67 ms), of which 3.8 ms is the A1
+call and 0.4 ms the template reply.
 
 ## 5. The hub and the reply
 `hub/app.py` keeps the kit's contract with our A1 server (`POST /predict`) and do-not-disturb rules: while DND is on,
@@ -168,6 +205,12 @@ kept simple so they can be tested; the templates are our allow-list, since every
 "identified", "cameras" and "a tall guy" through) and replays a whole day through the hub: DND held 3 messages and passed the urgent.
 Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each decision took 7 to 12 ms in the hub (A1 call + reply), at most 31 ms, over a replayed day of 36 decisions; do not disturb held 3 messages and let the urgent through.
 
+**With the board** (`run_05_C_final_hub.json`, `run_05_day2_C_final_hub.json`): every one of the 36 and 34 decisions got
+a reply, 9.4 ms (day 1) and 12.5 ms (day 2) on average after the board's decision. On day 1, do not disturb held the 3
+messages that came while it was on, and the urgent at 227.8 s, also during DND, went through. All replies came from the
+templates: no local language model was installed for the run (Ollama's model was not pulled), so the hub fell back to
+the template, as designed, and logged why.
+
 ## 6. Responsible AI (about our system)
 1. **A real visitor ignored, or a stranger triggering "urgent": which is worse?** For the visitor, being ignored is
    worse in the moment; for the owner, a false urgent is worse, because it pulls them to the door in alarm and, if it
@@ -175,7 +218,7 @@ Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each
    days 1 and 2) and recovered missed visitors with the voting rule instead of a lower threshold. Our remaining
    misses are knocks: a soft knocker is the visitor we are most likely to ignore.
 2. **Sending detections, not sound.** It protects everyone near the door, including people who never consented to a
-   doorbell: passers-by and chatter never leave the board (about 3 KB of decisions a day instead of 9.6 MB of sound).
+   doorbell: passers-by and chatter never leave the board (1,881 B of decisions on day 1 instead of 9.6 MB of sound).
    It costs us debugging and accuracy: we cannot listen to what the board heard, so every error above was explained
    from the twin, which has the sound because our laptop made it. On a real door we would not have it.
 3. **What the reply could say that it should not.** A language model could describe the visitor ("a suspicious man"),
@@ -198,7 +241,7 @@ Measured on Arya's laptop with our A1 server (EDGY-ASSIGNMENT1, port 8001): each
 | Member | What they did |
 |---|---|
 | Arya Habbu | Ears and word model: put our A3/A4 quantiser into the project notebook (with LLM help), chose QAT 8 for both models from the comparison, tuned detection on day 1 and froze it for day 2, reproduced every laptop result on his own machine, tested the hub with our A1 model, owns the repo and the report. |
-| Kanishk Pundir | Gestures and the door logic: reviewed the "2 of the last 4" rule in door_logic.h against the twin, explained the three errors and the near-misses (§3.5), and owns our A1 battery server (EDGY-ASSIGNMENT1). |
+| Kanishk Pundir | Gestures and the door logic: reviewed the "2 of the last 4" rule in door_logic.h against the twin, explained the three errors and the near-misses (§3.6), and owns our A1 battery server (EDGY-ASSIGNMENT1). |
 | Anushka Phookan | Hub, evaluation and responsible AI: reviewed the reply templates and guard rails, checked do not disturb (held messages, urgent always through), wrote the evaluation discussion and the four responsible-AI answers. |
 | Kasireddy Venkata Bhavanish Reddy | Placement, kernels and the cost breakdown: all board runs (board_check, baseline/tuned/final on both days, the hub runs), compared the board with the twin, and filled the cost table and energy estimate from the board's own numbers. |
 
