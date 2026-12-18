@@ -1,0 +1,199 @@
+# Course Project: The Complete Smart Doorbell
+**Team 5 "Edgy":** Kanishk Pundir, Anushka Phookan, Kasireddy Venkata Bhavanish Reddy, Arya Habbu
+
+> Draft. Every number below comes from our own runs. Numbers marked **[board]** are filled in from the board runs in
+> `RUNBOOK.md`; everything else is already measured on the laptop (the twin) and is reproducible with
+> `python tools/team5_evaluate.py` and the notebook `project_models.ipynb`.
+
+## 1. Our doorbell in one picture
+
+```
+ laptop: play_scene.py            ESP32-S3 (doorbell_system.ino)                         laptop: hub/
+ sound 16 kHz + motion 50 Hz -->  MFCC (A2) -> word model qat8 (A3)  \                    visitors today
+ real time over USB, 10.2 MB/day  motion window -> gesture model qat8  > detector -> door ->  A1 battery model (days left)
+                                  both int8, SRAM, ESP-NN SIMD (A4)   /  (2 of last 4)       template reply (+ guard rails)
+                                                                       ~3 KB/day out, never sound
+```
+
+**One visitor, from sound to reply.** A visitor knocks. The gesture model runs every 200 ms on the last 2 s of motion;
+two of its last four answers say *knock* with probability 0.9 or more, so the detector reports a knock and the door
+wakes up: action `visitor`, sent as a 20-byte frame. Three seconds later the visitor says "go": the MFCC pipeline turns
+each 20 ms of sound into 13 numbers, the word model runs every 200 ms on the last second, two answers in a row say
+*go* (≥ 0.8), and because the door is awake the action is `ring`. The hub counts the visitor, asks our Assignment 1
+model for the days of battery left with `rings_per_day` = visitors so far today, and writes: *A visitor said "go": they
+are asking you to come to the door. Battery: about N days left.*
+
+## 2. Our decisions
+
+### 2.1 The two models (notebook section 4b)
+Both made with our own quantiser from Assignments 3 and 4 (TODO 1 to 3 Arya, TODO 4 Anushka, pasted unchanged; the
+notebook's tests pass: 8-bit agreement with float 98 %). Held-out clip accuracy:
+
+| model | float | PTQ 8 | PTQ 4 | PTQ 3 | PTQ 2 | QAT 8 | QAT 4 | QAT 3 | QAT 2 |
+|---|---|---|---|---|---|---|---|---|---|
+| word (72 clips) | 0.903 | 0.889 | 0.875 | 0.903 | 0.361 | **0.903** | 0.889 | 0.875 | 0.931 |
+| gesture (120 windows) | 0.908 | 0.900 | 0.925 | 0.825 | 0.350 | **0.925** | 0.925 | 0.925 | 0.850 |
+
+**We chose QAT 8-bit for both.**
+- One word clip is 1.4 points and one gesture window 0.83 points, so 3, 4 and 8 bits are within noise of each other.
+- 2-bit is stored one weight per byte here: no smaller and no faster as built (Assignment 4, Q12).
+- Word QAT 2 has the best clip score but is **less sure of itself**: on the day-1 stream at the word threshold 0.8 it
+  caught 5 of 13 words, against 12 of 13 for QAT 8. Clip accuracy and stream performance are different numbers.
+- 8-bit is what ESP-NN's SIMD kernel runs, and it matched our own loop on 120/120 windows in Assignment 4.
+
+### 2.2 Where they live and what runs them
+Both models' weights in **internal SRAM**, int8 layers on **ESP-NN SIMD** (set in `setup()`; `PLACE`/`KERNEL` still
+change it). Together they need about 84 KB (word 43,416 B, gesture 41,048 B) against a largest free SRAM block of about
+270 KB in Assignment 4. Assignment 4 showed why: our 41 KB model does not fit the 32 KB data cache, so flash and PSRAM
+stay slower even warm, and SIMD is 5.12× faster than our loop only when the weights are in SRAM.
+**[board]** the `board_check.json` table for both models (Bhavanish).
+
+### 2.3 Detection on a continuous stream: tuned on day 1, frozen for day 2
+The kit's detector fires when `need` runs **in a row** agree. Looking at the scorer's lists on day 1, most lost actions
+came from **knocks**: a knock is a short spike, so its 2-second windows, 200 ms apart, come out *knock, idle, knock*
+and "2 in a row" never fires. A missed knock also loses the command after it, because the door never woke up.
+
+Our change in `door_logic.h` (and the same rule in `doorbell_twin.py`): **`need` agreeing runs within the last `span`
+runs** (2 of the last 4 for gestures). With `span` = 0 it is exactly the kit's rule. `tools/check_logic_equivalence.py`
+compiles `door_logic.h` with g++ and checks it makes the same detections and actions as the twin: identical on both
+days and three configurations.
+
+Settings, chosen on day 1 only: `gest_thr` 0.80 → **0.90** (most of the baseline's false gestures
+were between 0.86 and 0.94: shakes at 182.6 s 0.86, 229.8 s 0.91, 255.8 s 0.93; circles at 238.4 s 0.90, 270.0 s 0.94), `gest_cool` 2.0 → **2.5 s** (a gesture was echoed 2.0 to 2.5 s later), `gest_span` **4**.
+Word settings stay at the kit's values: word precision and recall were already 0.92 on day 1. Hops stay at 10:
+halving the cost (hop 20) dropped action recall to 0.70 (gesture) and 0.75 (word) on day 1; hop 5 needs a longer span
+to recover and doubles the cost.
+
+## 3. Evaluation
+
+### 3.1 Two kinds of numbers
+Clip accuracy (table 2.1) asks "is this one window right?". The stream scores ask "did the doorbell do the right
+thing at the right time?". They differ because on the stream one model error can be harmless (filtered by the threshold,
+or the door is asleep) or double (a missed wake-up also loses the command), and because detection settings trade recall
+for precision.
+
+### 3.2 Both days, baseline against final (twin; board numbers **[board]**)
+
+| day | configuration | action recall | action precision | F1 | false wake-ups / h | avg delay (s) |
+|---|---|---|---|---|---|---|
+| 1 | A baseline (kit settings, kit rule) | 0.800 (32/40) | 0.941 | 0.865 | 12.0 | 0.58 |
+| 1 | B tuned settings, kit rule | 0.825 (33/40) | 0.971 | 0.892 | 0.0 | 0.60 |
+| 1 | **C final (B + 2 of last 4)** | **0.875 (35/40)** | **0.972** | **0.921** | **0.0** | 0.62 |
+| 2 | A baseline | 0.861 (31/36) | 0.969 | 0.912 | 0.0 | 0.65 |
+| 2 | B tuned settings, kit rule | 0.889 (32/36) | 1.000 | 0.941 | 0.0 | 0.71 |
+| 2 | **C final** | **0.944 (34/36)** | **1.000** | **0.971** | **0.0** | 0.70 |
+
+Day 2 was never used for tuning. With 36 to 40 actions a day, one action is 2.5 to 2.8 points, so the gain from A to C
+(+3 actions on day 1, +3 on day 2) is small in absolute terms but in the same direction on both days, and it never
+cost precision. **[board]** the same six rows from the board runs, and how many detections the board and the twin
+disagreed on (`tools/compare_board_twin.py`).
+
+### 3.3 The deliberate improvement: "2 of the last 4" (B → C, everything else equal)
+Only `gest_span` changes between B and C. Day 1: recall 0.825 → 0.875 at the same precision; day 2: 0.889 → 0.944 at
+precision 1.000. The two extra actions per day are knocks that now wake the door, and the commands that follow them.
+**[board]** B and C on the board, both days.
+
+### 3.4 Our operating point
+For a doorbell, a false alarm is cheap but annoying and a false **urgent** is the worst false alarm, while a missed
+visitor is a person left standing at the door. We raised the gesture threshold (fewer false shakes and false wakes,
+12 → 0 per hour on day 1) and recovered the recall it cost with the voting rule, rather than lowering the threshold.
+On days 1 and 2 the final system made no false urgent and no false wake-up.
+
+### 3.5 Three errors explained (day 1, final system)
+1. **"go" heard as "on" (111.75 s): a ring became a message.** The word model's answers around the word were
+   *unknown 0.46, unknown 0.58 (go 0.41), unknown 0.99, on 0.95, on 1.00, off 0.97*: the end of "go" looked like "on"
+   for two runs in a row. This is worse than a miss, because the owner gets the wrong request. A per-word rule
+   ("go" and "on" must not appear within 0.5 s of each other) or a higher word threshold would trade recall for it.
+2. **A knock heard as a shake (118.86 s), and the urgent after it lost.** The knock's windows read *knock 0.43,
+   idle, circle 0.82, shake 0.99, shake 0.99*: the gesture model took it for a shake, so no visitor was detected (and
+   with the door asleep the false shake did nothing). Knock reached only 0.78 later in the window. The real shake at
+   122.98 s was then heard correctly (shake 0.999 to 1.000), but the door was asleep, so no `urgent`. One model error cost two actions: the
+   brief's "a missed wake-up also loses the command after it".
+3. **The first knock of the day (1.79 s): a near-miss.** The gesture window is 2 s long, so the first model run is at
+   2.0 s, and the knock read 0.82 and 0.86, just under our 0.90 threshold. With the kit's 0.80 it would have woken the
+   door; this is the recall our threshold costs.
+
+Near-miss on day 2 (52.27 s, a knock): its windows read *knock 0.883, idle, shake, wave, knock 0.996*. The first one
+just missed 0.90 and the second was 4 runs later, one run outside our window of 4.
+
+## 4. The cost breakdown **[board]**
+Paste `results/cost_breakdown.md` from `python tools/team5_cost_report.py --run run_05_C_final.json --check
+board_check.json --hub-run run_05_C_final_hub.json`. It fills the table below from the board's own summary.
+
+| Stage | Where | Memory (bytes, where) | Time per run | Runs per second | Share of processor |
+|---|---|---|---|---|---|
+| MFCC features (A2) | board | 54,372 B (tables + frame, heap) | [board] | 50 | [board] |
+| Word model (A3) | board | 43,416 B weights+biases (SRAM), 120 B scales, 2,548 B window | [board] | 5 (50 / 10) | [board] |
+| Gesture model (A4) | board | 41,048 B weights+biases (SRAM), 64 B scales, 2,400 B window | [board] | 5 (50 / 10) | [board] |
+| Detection + door rules | board | about 100 B | [board] | 10 | [board] |
+| Sending results | board | 27 B per detection, 20 B per action | [board] | [board] | [board] |
+| Framing, CRC, buffers | board | 3,085 B receive buffer + CRC table; 10,240 B activation buffers | [board] | 100 frames/s | [board] |
+| Total busy | board | | | | [board] |
+| Link: board to hub | USB | [board] bytes per day | | | |
+| Battery model (A1) | laptop | | [board run with hub] per decision | | |
+| Reply | laptop | | [board run with hub] per decision | | |
+
+**Bytes.** Into the board: 15,000 ticks × (653 B sound frame + 25 B motion frame) = about 10.2 MB per day. Out of
+it: about 27 B per detection and 20 B per action, a few KB per day **[board]**. Sending the raw sound would move
+9,600,000 B (+180,000 B of motion) out of the house.
+
+**Energy (an estimate from datasheet values, not a measurement).** ESP32-S3 Series Datasheet v2.2, Table 5-9
+(Modem-sleep, 240 MHz, peripheral clocks enabled, 3.3 V, 25 °C): both cores idle 47.6 mA → P_idle = 0.157 W; one core
+running 128-bit data access 87.9 mA → P_active = 0.290 W. Energy of the day = 0.157 W × 300 s + Σ busy time × 0.133 W
+**[board: busy times]**. Honest caveat: our sketch never idles the core while streaming (it polls the USB port), so
+real power is closer to P_active the whole time; the formula counts what the AI adds on top of a waiting chip.
+
+**Battery, measured with our A1 model** (`EDGY-ASSIGNMENT1`, Team 5, val MAE 4.9 days, served at :8001, about 2 ms per
+decision in the hub self-test). With day 1's battery state (3.787 V, 33.4 °C, -46 dBm, 5 months) it predicts 207.8 days at
+0 rings per day, falling to 105.4 days after 18 visitors: our model reads every visitor of a compressed day as a
+ring per day, so a busy door halves the estimate. **[board run with hub]** the same from the board's decisions.
+
+Our A1 model predicts days left from the battery's voltage, temperature, Wi-Fi signal, age and rings per
+day. It sees the **number of visitors** (rings_per_day), but **not compute**: a model that ran 10 times more often
+would cost the same according to A1. Our AI's busy share **[board]** × 0.133 W is what a real battery would feel.
+
+**Latency.** From the true moment to the board's decision: 0.62 s on day 1 and 0.70 s on day 2 (twin; **[board]**):
+the detector needs 2 agreeing runs 200 ms apart, after the word or gesture has mostly entered its window. From the
+decision to the hub's reply: **[board run with hub]** ms (template reply, A1 server on the same laptop).
+
+## 5. The hub and the reply
+`hub/app.py` keeps the kit's contract with our A1 server (`POST /predict`) and do-not-disturb rules: while DND is on,
+rings and messages are logged but **held**, urgent always gets through. We added `GET /summary` (the day's digest).
+`hub/reply.py`: templates in plain words (which gesture or word caused it, visitor count, battery), and **guard rails**
+on a language model's sentence: at most 25 words, no number we did not give it, no description of a person, no
+"unlock/open the door", no claims about recordings, cameras or emergency services, and an urgent reply must say
+urgent; anything else falls back to the template with the reason logged. `tools/hub_selftest.py` checks the guard rails
+on 7 sentences and replays a whole day through the hub: DND held 3 messages and passed the urgent.
+
+## 6. Responsible AI (about our system)
+1. **A real visitor ignored, or a stranger triggering "urgent": which is worse?** For the visitor, being ignored is
+   worse in the moment; for the owner, a false urgent is worse, because it pulls them to the door in alarm and, if it
+   happens often, teaches them to ignore urgent. We protected urgent (threshold 0.90 on gestures; no false urgent on
+   days 1 and 2) and recovered missed visitors with the voting rule instead of a lower threshold. Our remaining
+   misses are knocks: a soft knocker is the visitor we are most likely to ignore.
+2. **Sending detections, not sound.** It protects everyone near the door, including people who never consented to a
+   doorbell: passers-by and chatter never leave the board (about 3 KB of decisions a day instead of 9.6 MB of sound).
+   It costs us debugging and accuracy: we cannot listen to what the board heard, so every error above was explained
+   from the twin, which has the sound because our laptop made it. On a real door we would not have it.
+3. **What the reply could say that it should not.** A language model could describe the visitor ("a suspicious man"),
+   invent facts (a wrong battery figure), give unsafe advice ("unlock the door") or claim it recorded someone. Our guard
+   rails reject all four kinds, and DND and held messages are always templates.
+4. **Who our doorbell could fail for.** The voices and motions are synthetic: real people with accents or speech
+   impairments, children, very soft knockers, people who cannot wave or shake (limited mobility, a cast, carrying
+   bags), and wheelchair users at a different height and angle. Our own errors already point at soft knocks.
+
+## 7. LLM log
+| Who | What we asked | What it said | Where it was wrong or had to be checked |
+|---|---|---|---|
+| Arya | Help assemble the project: paste our functions, compare models, tune on the twin, write the tools | Built the notebook comparison, the k-of-n detector, the tools and this draft | We checked every number by running it: the equivalence check, the six twin runs, the hub self-test. Board numbers come only from our board. |
+| | | | [each member: at least one entry, and where the LLM was wrong] |
+
+## 8. Who did what
+| Member | Part |
+|---|---|
+| Arya Habbu | [ears and word model: notebook, model choice, twin tuning, repo] |
+| Kanishk Pundir | [gestures and the door logic: the 2-of-4 rule, the errors] |
+| Kasireddy Venkata Bhavanish Reddy | [placement, kernels and the cost breakdown: all board runs, board_check] |
+| Anushka Phookan | [hub, evaluation and responsible AI] |
+
+Sources: ESP32-S3 Series Datasheet v2.2 (Espressif), Table 5-9, https://documentation.espressif.com/esp32-s3_datasheet_en.html

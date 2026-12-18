@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+.ipynb_checkpoints/
+# the scenes are 10 MB each and door_scene.py makes them the same every time
+scene_*.npz
+# model candidates from the exploration (re-made by the notebook's section 4b)
+cand/
